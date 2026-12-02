@@ -15,6 +15,12 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  jackson:
+    # Money must be an exact integer: reject 100.5 and "100" instead of silently coercing.
+    deserialization:
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
 
 server:
   port: ${PORT:8080}
