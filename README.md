@@ -3,7 +3,7 @@
 A small wallet service. Accounts hold a balance in **paise** and money moves between them.
 Java 25, Spring Boot 4, PostgreSQL 17.
 
-**Live demo:** _coming shortly_ (opens interactive Swagger UI; click "Try it out" on any endpoint)
+**Live demo:** https://wallet-api-app.duckdns.org (opens interactive Swagger UI; click "Try it out" on any endpoint)
 
 ## Run it
 

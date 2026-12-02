@@ -1,0 +1,36 @@
+# Wallet API site for the server's shared edge proxy (Caddy).
+# deploy.sh keeps a copy in ~/wallet. Install / update: cp wallet.caddy ~/edge/sites/ && ~/edge/reload.sh
+wallet-api-app.duckdns.org {
+	import access_log
+	import protect wallet
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	# It's a public demo with no auth: writes are capped at 60 per minute per IP
+	# on top of the gateway limits, so nobody can flood the database.
+	rate_limit {
+		zone wallet_writes {
+			match {
+				method POST
+			}
+			key {remote_host}
+			events 60
+			window 1m
+		}
+	}
+
+	# Only the health endpoint is public from actuator.
+	@actuator {
+		path /actuator/*
+		not path /actuator/health
+	}
+	respond @actuator 404
+
+	reverse_proxy wallet-api:8080
+}
