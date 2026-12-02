@@ -103,6 +103,23 @@ db/migration/ Flyway schema
 I used plain SQL through Spring `JdbcClient` instead of JPA, so the locking and the conditional writes
 are visible in the code rather than hidden behind an ORM.
 
+## Deployment
+
+The live demo runs on my own VPS, on a small shared platform I set up so each of my projects deploys
+on its own without touching the others:
+
+- **Edge:** one Caddy gateway for every app. It handles HTTPS (Let's Encrypt), CrowdSec IP bans and
+  per-IP rate limits. For this API it also caps `POST`s at 60 per minute per IP and hides every actuator
+  endpoint except `/actuator/health`, because the demo has no authentication.
+- **Platform:** a shared PostgreSQL 17 where each app gets its own database and role, included in nightly
+  off-site backups.
+- **This app:** a single container on its own private Docker network, shared only with the gateway
+  and Postgres. It publishes no ports to the host.
+
+GitHub Actions runs the tests on every push and pushes the image to `ghcr.io/avinash-p05/wallet-api`.
+The server never builds: `./deploy.sh` pulls the image, restarts the app and waits for the health check.
+Setup and rollback steps are in [`deploy/DEPLOY.md`](deploy/DEPLOY.md).
+
 ## What I'd change next
 
 - **Make the ledger fully double-entry.** Today a deposit creates money from nowhere: one ledger line with no
@@ -112,5 +129,5 @@ are visible in the code rather than hidden behind an ORM.
   scoped per client, with a TTL (for example 24h) and a cleanup job.
 - **Hot accounts.** Row locking makes all transfers out of one very busy account (say, a merchant) run one at a time.
   That's fine at this size. At scale I'd look at sharded sub-balances or queued settlement for those accounts.
-- Missing for production: authentication, rate limiting, transfer history and ledger endpoints with pagination,
+- Missing for production: authentication, per-client rate limiting (the demo only has per-IP limits at the proxy), transfer history and ledger endpoints with pagination,
   and metrics.
