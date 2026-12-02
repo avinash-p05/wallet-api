@@ -1,9 +1,21 @@
 # Wallet API
 
+[![CI](https://github.com/avinash-p05/wallet-api/actions/workflows/ci.yml/badge.svg)](https://github.com/avinash-p05/wallet-api/actions/workflows/ci.yml)
+
 A small wallet service. Accounts hold a balance in **paise** and money moves between them.
 Java 25, Spring Boot 4, PostgreSQL 17.
 
-**Live demo:** https://wallet-api-app.duckdns.org (opens interactive Swagger UI; click "Try it out" on any endpoint)
+**Live demo:** https://wallet-api-app.duckdns.org (interactive Swagger UI)
+
+Try it in a minute: open the link, then use **Try it out** on each step:
+1. `POST /accounts` twice to create two accounts, and copy their `id`s.
+2. `POST /accounts/{id}/deposits` with `{"amountPaise": 10000}` (₹100) into the first account.
+3. `POST /transfers` 2500 paise from the first account to the second, then `GET /accounts/{id}` to see both balances.
+4. Transfer more than the remaining balance: refused with `422 INSUFFICIENT_FUNDS`, and nothing changes.
+5. Repeat a transfer with the same `Idempotency-Key`: you get the original response back
+   (`Idempotent-Replayed: true`), and the money moves only once.
+
+It's a public demo with no authentication, so please don't enter real personal data.
 
 ## Run it
 
@@ -122,6 +134,9 @@ Setup and rollback steps are in [`deploy/DEPLOY.md`](deploy/DEPLOY.md).
 
 ## What I'd change next
 
+- **Add authentication (the main one).** Right now anyone who knows an account's ID can deposit into it or
+  transfer out of it. That's fine for a demo but not for a real wallet. I'd tie each account to an owner and
+  only let that owner move money out.
 - **Make the ledger fully double-entry.** Today a deposit creates money from nowhere: one ledger line with no
   opposite side. I'd add a system "external funding" account so every movement is two entries that sum to zero.
   The whole book could then be checked with a single `SUM() = 0`.
@@ -129,5 +144,14 @@ Setup and rollback steps are in [`deploy/DEPLOY.md`](deploy/DEPLOY.md).
   scoped per client, with a TTL (for example 24h) and a cleanup job.
 - **Hot accounts.** Row locking makes all transfers out of one very busy account (say, a merchant) run one at a time.
   That's fine at this size. At scale I'd look at sharded sub-balances or queued settlement for those accounts.
-- Missing for production: authentication, per-client rate limiting (the demo only has per-IP limits at the proxy), transfer history and ledger endpoints with pagination,
-  and metrics.
+- Also missing for production: per-client rate limiting (the demo only has per-IP limits at the proxy),
+  transfer history and ledger endpoints with pagination, and metrics.
+
+## How I built it
+
+I built this with Claude Code as the coding agent (the brief suggested Codex). I had it plan from the brief first.
+It suggested TypeScript + SQLite, and I pushed back to Spring Boot + Postgres for real multi-threaded concurrency
+and proper transactions. I didn't take its tests on trust: removing the row lock makes the concurrency tests fail,
+which shows they really guard the behaviour. For deployment, it packaged the API as another app on my existing
+server (gateway, shared Postgres, CI). When the first CI run failed, it traced the cause to `mvnw` not being
+executable in git because I'd committed from Windows.
