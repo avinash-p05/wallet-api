@@ -1,0 +1,113 @@
+# Wallet API
+
+A small wallet service. Accounts hold a balance in **paise** and money moves between them.
+Java 25, Spring Boot 4, PostgreSQL 17.
+
+## Run it
+
+```bash
+docker compose up --build
+```
+
+The API is at `http://localhost:8080`. Data lives in a Docker volume, so it survives restarts.
+`docker compose down -v` wipes it.
+
+**Tests** need JDK 25 and a running Docker daemon (Testcontainers starts a real Postgres):
+
+```bash
+./mvnw test
+```
+
+## API
+
+| Method | Path                      | Body                                          | Success |
+|--------|---------------------------|-----------------------------------------------|---------|
+| POST   | `/accounts`               | `{"ownerName": "Asha"}`                       | 201     |
+| GET    | `/accounts/{id}`          |                                               | 200     |
+| POST   | `/accounts/{id}/deposits` | `{"amountPaise": 10000}`                      | 200     |
+| POST   | `/transfers`              | `{"fromAccountId", "toAccountId", "amountPaise"}` | 201 |
+
+All `POST`s accept an optional `Idempotency-Key` header.
+
+Errors use [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem JSON with a machine-readable `code`:
+
+| Status | When |
+|--------|------|
+| 400 | Invalid input: amount not a positive integer, same source and destination, bad UUID, bad key |
+| 404 | Account not found |
+| 422 | `INSUFFICIENT_FUNDS`, or `IDEMPOTENCY_KEY_REUSED` with a different body |
+
+```bash
+A=$(curl -s -XPOST localhost:8080/accounts -H 'Content-Type: application/json' -d '{"ownerName":"Asha"}' | jq -r .id)
+B=$(curl -s -XPOST localhost:8080/accounts -H 'Content-Type: application/json' -d '{"ownerName":"Ravi"}' | jq -r .id)
+curl -s -XPOST localhost:8080/accounts/$A/deposits -H 'Content-Type: application/json' -d '{"amountPaise":10000}'
+curl -s -XPOST localhost:8080/transfers -H 'Content-Type: application/json' -H 'Idempotency-Key: t-1' \
+     -d "{\"fromAccountId\":\"$A\",\"toAccountId\":\"$B\",\"amountPaise\":2500}"
+curl -s localhost:8080/accounts/$A
+```
+
+## How it stays correct
+
+**Money is an integer.** Balances and amounts are `BIGINT` paise. JSON input is strict: `100.5` and `"100"` are
+rejected rather than silently coerced. Amounts must be in `1 … 100 crore rupees`.
+
+**No overdraft, even under concurrency.** A transfer runs in one transaction:
+
+1. `SELECT … WHERE id IN (from, to) ORDER BY id FOR UPDATE` locks both rows.
+2. The balance check happens **while holding the lock**, so two parallel transfers can't both spend the same paise.
+3. Debit, credit, and insert the transfer and two ledger entries.
+
+The rows are locked in primary-key order, so A→B and B→A running at the same moment can't deadlock.
+As a backstop, the table has `CHECK (balance_paise >= 0)`, so even a bug in the code can't store a negative balance.
+
+**Every change is in a ledger.** `ledger_entries` is append-only. For every account,
+`balance_paise == SUM(ledger_entries.amount_paise)`. The tests assert this.
+
+**Idempotency.** A request with an `Idempotency-Key` claims the key with `INSERT … ON CONFLICT DO NOTHING`
+**inside the same transaction** as the money movement, then stores the response there too.
+- A retry gets the original response back, with the `Idempotent-Replayed: true` header.
+- If duplicates arrive at the same instant, Postgres blocks the second insert on the unique index until the
+  first one commits. The second then replays the stored result, so money moves exactly once.
+- A refused transfer is remembered as refused. Retrying it after a deposit doesn't quietly turn it into a success.
+- If the transaction rolls back (crash, DB error), the key is released too, so the client can safely retry.
+- Reusing a key with a different body is rejected with 422.
+
+## Tests
+
+The integration tests boot the real app on a random port and call it over HTTP against a real Postgres. 22 tests in total:
+
+- `WalletApiTest`: a successful transfer, a **refused transfer that would go below zero**, exact-balance transfer,
+  validation (zero, negative, fractional, string, overflow), 404s.
+- `IdempotencyTest`: sequential and **concurrent** duplicate requests move money once; a reused key with a different body is rejected.
+- `ConcurrentTransferTest`:
+  - 1,000 random transfers between 8 accounts from 32 threads. The total money is unchanged,
+    no balance is negative, every balance matches its ledger, and no request returns 5xx.
+  - 50 parallel transfers of 10 paise from an account holding 100: exactly 10 succeed.
+
+**I checked that these tests catch a real bug:** with the `FOR UPDATE` lock removed, both concurrency
+tests fail. 437 of the 1,000 transfers hit the DB `CHECK` constraint and returned errors.
+
+## Layout
+
+```
+account/      Account model, repository, ledger, service, controller
+transfer/     Transfer service (locking + checks) and controller
+idempotency/  IdempotentExecutor: owns the transaction and the Idempotency-Key logic
+common/       Error type, RFC 9457 handler, money limits
+db/migration/ Flyway schema
+```
+
+I used plain SQL through Spring `JdbcClient` instead of JPA, so the locking and the conditional writes
+are visible in the code rather than hidden behind an ORM.
+
+## What I'd change next
+
+- **Make the ledger fully double-entry.** Today a deposit creates money from nowhere: one ledger line with no
+  opposite side. I'd add a system "external funding" account so every movement is two entries that sum to zero.
+  The whole book could then be checked with a single `SUM() = 0`.
+- **Scope and expire idempotency keys.** Keys are global and kept forever. With authentication they should be
+  scoped per client, with a TTL (for example 24h) and a cleanup job.
+- **Hot accounts.** Row locking makes all transfers out of one very busy account (say, a merchant) run one at a time.
+  That's fine at this size. At scale I'd look at sharded sub-balances or queued settlement for those accounts.
+- Missing for production: authentication, transfer history and ledger endpoints with pagination, metrics, and
+  an OpenAPI spec.
