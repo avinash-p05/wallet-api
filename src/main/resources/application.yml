@@ -25,9 +25,17 @@ spring:
 server:
   port: ${PORT:8080}
   shutdown: graceful
+  # Behind a TLS-terminating reverse proxy: honour X-Forwarded-* so redirects and
+  # the Swagger "servers" URL use the public https:// address.
+  forward-headers-strategy: framework
 
 management:
   endpoints:
     web:
       exposure:
         include: health,info
+
+springdoc:
+  swagger-ui:
+    tags-sorter: alpha
+    try-it-out-enabled: true

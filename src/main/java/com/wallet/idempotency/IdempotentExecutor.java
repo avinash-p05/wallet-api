@@ -37,6 +37,8 @@ import tools.jackson.databind.json.JsonMapper;
 public class IdempotentExecutor {
 
     public static final String HEADER = "Idempotency-Key";
+    public static final String HEADER_DOC = "Optional. Any unique string (e.g. a UUID). Retrying with the same key "
+            + "returns the original response instead of repeating the operation.";
     public static final String REPLAYED_HEADER = "Idempotent-Replayed";
     private static final int MAX_KEY_LENGTH = 255;
 

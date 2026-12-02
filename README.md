@@ -3,13 +3,16 @@
 A small wallet service. Accounts hold a balance in **paise** and money moves between them.
 Java 25, Spring Boot 4, PostgreSQL 17.
 
+**Live demo:** _coming shortly_ (opens interactive Swagger UI; click "Try it out" on any endpoint)
+
 ## Run it
 
 ```bash
 docker compose up --build
 ```
 
-The API is at `http://localhost:8080`. Data lives in a Docker volume, so it survives restarts.
+Open `http://localhost:8080`, which redirects to the interactive **Swagger UI**
+(OpenAPI spec at `/v3/api-docs`). Data lives in a Docker volume, so it survives restarts.
 `docker compose down -v` wipes it.
 
 **Tests** need JDK 25 and a running Docker daemon (Testcontainers starts a real Postgres):
@@ -74,7 +77,7 @@ As a backstop, the table has `CHECK (balance_paise >= 0)`, so even a bug in the 
 
 ## Tests
 
-The integration tests boot the real app on a random port and call it over HTTP against a real Postgres. 22 tests in total:
+The integration tests boot the real app on a random port and call it over HTTP against a real Postgres. 24 tests in total:
 
 - `WalletApiTest`: a successful transfer, a **refused transfer that would go below zero**, exact-balance transfer,
   validation (zero, negative, fractional, string, overflow), 404s.
@@ -93,7 +96,7 @@ tests fail. 437 of the 1,000 transfers hit the DB `CHECK` constraint and returne
 account/      Account model, repository, ledger, service, controller
 transfer/     Transfer service (locking + checks) and controller
 idempotency/  IdempotentExecutor: owns the transaction and the Idempotency-Key logic
-common/       Error type, RFC 9457 handler, money limits
+common/       Error type, RFC 9457 handler, money limits, OpenAPI config
 db/migration/ Flyway schema
 ```
 
@@ -109,5 +112,5 @@ are visible in the code rather than hidden behind an ORM.
   scoped per client, with a TTL (for example 24h) and a cleanup job.
 - **Hot accounts.** Row locking makes all transfers out of one very busy account (say, a merchant) run one at a time.
   That's fine at this size. At scale I'd look at sharded sub-balances or queued settlement for those accounts.
-- Missing for production: authentication, transfer history and ledger endpoints with pagination, metrics, and
-  an OpenAPI spec.
+- Missing for production: authentication, rate limiting, transfer history and ledger endpoints with pagination,
+  and metrics.
